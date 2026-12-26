@@ -1,6 +1,6 @@
 [package]
 name = "poe2-portfolio"
-version = "0.1.0"
+version = "0.2.0"
 description = "PoE2 portfolio tracker: values your holdings with live poe.ninja prices"
 edition = "2021"
 license = "MIT"
