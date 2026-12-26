@@ -1,4 +1,6 @@
-# Push a tag like v0.1.0 to build the Windows installer and attach it to a draft GitHub release.
+# Push a tag like v0.2.0 to build the Windows installer and publish it as a GitHub release.
+# The asset is always named PoE2-Portfolio-setup.exe so the README's
+# releases/latest/download link keeps working.
 name: Release
 
 on:
@@ -22,11 +24,19 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      - uses: tauri-apps/tauri-action@v0
+      - run: npm run app:build
+      - name: Publish release
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: PoE2 Portfolio ${{ github.ref_name }}
-          releaseBody: Download the `*-setup.exe` below and run it. See the README for details.
-          releaseDraft: true
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $exe.FullName PoE2-Portfolio-setup.exe
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME PoE2-Portfolio-setup.exe --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME PoE2-Portfolio-setup.exe `
+              --title "PoE2 Portfolio $env:GITHUB_REF_NAME" `
+              --notes "Download **PoE2-Portfolio-setup.exe** below and run it."
+          }
