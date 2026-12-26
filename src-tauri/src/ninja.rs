@@ -69,6 +69,9 @@ pub fn parse_page(body: &Value, typ: &str) -> TypePage {
             .filter(|u| u.starts_with("https://"))
             .map(str::to_string)
     };
+    let details = |id: &str| -> Option<String> {
+        meta.get(id).and_then(|m| m.get("detailsId")).and_then(Value::as_str).map(str::to_string)
+    };
     let name = |id: &str| -> String {
         meta.get(id)
             .and_then(|m| m.get("name"))
@@ -101,6 +104,8 @@ pub fn parse_page(body: &Value, typ: &str) -> TypePage {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(num).collect())
                     .unwrap_or_default(),
+                details: details(id),
+                pair: ln.get("maxVolumeCurrency").and_then(Value::as_str).map(str::to_string),
             },
         );
     }
@@ -125,6 +130,8 @@ pub fn parse_page(body: &Value, typ: &str) -> TypePage {
                 vol: None,
                 img: img(id),
                 spark: vec![],
+                details: details(id),
+                pair: None,
             });
         };
         add("divine", "Divine Orb", 1.0);

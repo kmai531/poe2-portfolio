@@ -7,8 +7,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::history::HistStatus;
 use crate::legacy::{self, ImportReport};
 use crate::model::{Config, Price, Rates};
+use crate::advice::{self, Advice};
 use crate::recommend::Rec;
 use crate::state::{now, AppState, MANUAL_COOLDOWN};
 
@@ -31,6 +33,8 @@ pub struct Snapshot {
     lang: String,
     autostart: bool,
     data_dir: String,
+    hist: HistStatus,
+    advice: Advice,
 }
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -54,6 +58,8 @@ pub fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<Snapshot,
         .map(|p| (p.id.clone(), p.name.clone(), p.cat.clone(), p.div, p.img.clone()))
         .collect();
     catalog.sort_by(|a, b| a.0.cmp(&b.0));
+    // Lock order: inner, then regime.
+    let advice = advice::advise(&i.cfg, &i.prices, state.regime.lock().unwrap().as_ref(), now() as i64);
     Ok(Snapshot {
         cfg: i.cfg.clone(),
         prices: i
@@ -74,6 +80,8 @@ pub fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<Snapshot,
         lang: i.lang.clone(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         data_dir: state.data_dir.display().to_string(),
+        hist: i.hist.clone(),
+        advice,
     })
 }
 

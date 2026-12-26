@@ -48,7 +48,7 @@
   const TABS: [Tab, () => string][] = [
     ['home', () => L('资产', 'Portfolio')],
     ['hold', () => L('编辑持仓', 'Edit holdings')],
-    ['rec', () => L('换什么', 'What to buy')],
+    ['rec', () => L('持仓建议', 'What to hold')],
     ['set', () => L('提醒和设置', 'Alerts & settings')],
   ];
   const who = (id: string) => (id === CHAOS_PER_DIV ? L('混沌石比价', 'Chaos rate') : store.name(id));

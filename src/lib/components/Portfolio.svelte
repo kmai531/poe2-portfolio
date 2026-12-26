@@ -46,7 +46,7 @@
   const top3 = $derived(priced.slice(0, 3));
   const easy = $derived(priced.filter((x) => x.l.k === 'good').reduce((s, x) => s + (x.v ?? 0), 0));
   const hard = $derived(priced.filter((x) => x.l.k === 'bad'));
-  const best = $derived(st.recs.find((r) => r.score > 0) ?? null);
+  const adv = $derived(st.advice);
   const missing = $derived(store.rows.length - priced.length);
   const pctOf = (v: number | null) => (v != null && tot ? (v / tot) * 100 : null);
 </script>
@@ -178,18 +178,15 @@
         <b class={easy / tot >= 0.6 ? 'good' : 'mid'}>{f((easy / tot) * 100, 0)}%</b>
         <p>{hard.length ? L('难卖：', 'Hard to sell: ') + hard.map((x) => store.name(x.h.id)).join(SEP()) : L('没有特别难卖的东西', 'Nothing hard to sell')}</p>
       </div>
-      {#if st.recs.length}
+      {#if adv.league_day != null}
         <div class="panel card">
-          {#if best}
-            <small>{L('现在最推荐把神圣石换成', 'Best swap for Divine right now')}</small>
-            <div class="who"><Icon src={best.img} /><b>{store.name(best.id)}</b></div>
-            <p>{L(`${f(best.score, 1)} 分 · 单价 ${fp(best.div)} ${DIV()}`, `Score ${f(best.score, 1)} · ${fp(best.div)} Divine each`)}</p>
-          {:else}
-            <small>{L('现在的建议', 'Current advice')}</small>
-            <div class="who"><Icon src={store.img('divine')} /><b>{L('先拿着神圣石', 'Hold Divine for now')}</b></div>
-            <p>{L('没有比神圣石更好的选择', 'Nothing beats holding Divine')}</p>
-          {/if}
-          <button onclick={() => store.show('rec')}>{L('看推荐详情', 'See details')}</button>
+          <small>{L(`今晚的建议 · 赛季第 ${adv.league_day} 天`, `Tonight · league day ${adv.league_day}`)}</small>
+          <b class={adv.action.k === 'sell' ? 'mid' : 'good'}>{
+            adv.action.k === 'sell' ? L(`换回约 ${f(adv.action.amount, 0)} 神圣石`, `Convert ~${f(adv.action.amount, 0)} Div back`)
+            : adv.action.k === 'buy' ? L(`换入约 ${f(adv.action.amount, 0)} 神圣石的物品`, `Swap ~${f(adv.action.amount, 0)} Div into items`)
+            : L('不用操作', 'No action')}</b>
+          <p>{L(`目标：物品占 ${f(adv.target * 100, 0)}%`, `Target: ${f(adv.target * 100, 0)}% in items`)}{adv.current != null ? L(`，现在 ${f(adv.current * 100, 0)}%`, `, now ${f(adv.current * 100, 0)}%`) : ''}</p>
+          <button onclick={() => store.show('rec')}>{L('看详情', 'See details')}</button>
         </div>
       {/if}
     </div>

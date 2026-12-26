@@ -10,7 +10,7 @@ Run the installer. It isn't code-signed, so if Windows SmartScreen warns you, cl
 
 - Total value and today's change, with a value chart (1D / 7D / All)
 - Holdings with 24h changes, your allocation, and how easy each one is to sell
-- "What to buy": ranks liquid items by their 7-day trend, as ideas for what to swap Divine into
+- "What to hold": how much to keep in liquid items vs Divine at this point of the league, based on past leagues' price history and backtested out-of-sample (`research/`)
 - Price alerts that show up as Windows notifications
 - Keeps tracking in the tray when the window is closed, and can start with Windows
 - English / 中文

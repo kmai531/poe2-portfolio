@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../api';
-  import { CHA, DIV, EXA, L, act } from '../i18n.svelte';
+  import { CHA, DIV, EXA, L, SEP, act } from '../i18n.svelte';
   import { f, fp } from '../fmt';
   import { CHAOS_PER_DIV, store } from '../store.svelte';
   import Icon from './Icon.svelte';
@@ -129,6 +129,22 @@
       <h2>{L('数据', 'Data')}</h2>
       <p class="sub" style="margin:0 0 6px">{L('所有数据只存在这台电脑上：', 'Everything is stored only on this PC:')}</p>
       <div class="path">{st.data_dir}</div>
+      <div class="set">
+        <span class="lbl">{L('历史价格（用于研究和回测）', 'Price history (for research and backtests)')}</span>
+        {#if st.hist.running && st.hist.total}
+          <p class="sub" style="margin:0">{L(`正在下载 ${st.hist.league}：${st.hist.done} / ${st.hist.total} 个物品`, `Downloading ${st.hist.league}: ${st.hist.done} / ${st.hist.total} items`)}</p>
+          <progress max={st.hist.total} value={st.hist.done}></progress>
+        {:else if st.hist.running}
+          <p class="sub" style="margin:0">{L('正在检查缺哪些天的数据…', 'Checking which days are missing…')}</p>
+        {/if}
+        {#each st.hist.stored as [lg, n] (lg)}
+          <p class="sub" style="margin:0">{lg}{SEP()}{L(`${n} 个物品有每日历史`, `${n} items with daily history`)}</p>
+        {:else}
+          {#if !st.hist.running}<p class="sub" style="margin:0">{L('启动后会在后台自动下载。', 'Downloads automatically in the background after start.')}</p>{/if}
+        {/each}
+        {#if st.hist.error}<p class="err" style="margin:0">{st.hist.error}</p>{/if}
+        <p class="sub" style="margin:0">{L('从 poe.ninja 慢速下载（每 1.2 秒一次请求），每次打开 app 都会补上缺的天数，不用一直开着。', 'Downloaded slowly from poe.ninja (one request every 1.2 s). Missing days are filled in whenever the app is open, so it does not need to run all the time.')}</p>
+      </div>
       <div class="set">
         <label for="legacy">{L('从旧版（tracker.py）导入：data 文件夹路径', 'Import from the old tracker.py: path to its data folder')}</label>
         <div class="row">

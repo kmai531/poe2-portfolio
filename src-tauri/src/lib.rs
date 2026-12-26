@@ -1,12 +1,15 @@
 //! PoE2 Portfolio: a local desktop app that values your Path of Exile 2 holdings with
 //! live poe.ninja prices. Strictly out-of-game: it only reads poe.ninja's public API.
 
+mod advice;
 mod commands;
 mod db;
+mod history;
 mod legacy;
 mod model;
 mod ninja;
 mod recommend;
+mod regime;
 mod state;
 
 use std::path::PathBuf;
@@ -97,6 +100,7 @@ pub fn run() {
             if !std::env::args().any(|a| a == "--minimized") {
                 show_main(&handle);
             }
+            tauri::async_runtime::spawn(history::run(handle.clone()));
             tauri::async_runtime::spawn(state::poller(handle));
             Ok(())
         })

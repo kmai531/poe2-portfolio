@@ -1,18 +1,24 @@
-//! "What to swap Divine into": scores items by poe.ninja's 7-day sparkline.
+//! "Market movers": a cost- and risk-adjusted trend estimate per item. Informational only.
 //!
-//! sparkline.data holds 7 points: cumulative % change vs 7 days ago. After turning that into
-//! daily returns r (each capped at ±15% for the trend terms):
+//! This was the Phase 1 recommendation. Backtested on past leagues (research/backtest.py) it had
+//! no reliable edge, so the app's advice now comes from `regime` + `advice`; this ranking is kept
+//! as a market overview. Every number here is an unvalidated assumption.
+//!
+//! For each liquid item, from poe.ninja's 7-day sparkline (daily returns r₁..r₇, vs Divine):
 //!
 //! ```text
-//!   3-day trend × 0.8 + 7-day median × 0.4      trending up, not on one day
-//!   + (share of up days − 0.5) × 4               steady
-//!   − stdev of daily returns × 0.3               choppy prices lose points
-//!   + log10(daily volume / 500), at most +2.5    easy to sell back
-//!   − 0.05 × (7-day change above 100%)           already pumped
-//!   − 0.2 × (yesterday's drop beyond 5%)         starting to fall
+//! m   = mean of daily returns, each winsorised at ±15%      (robust to one-day spikes)
+//! σ   = stdev of daily returns, floored at 2%               (daily risk)
+//! μ   = m × τ² / (τ² + σ²/n)                                (shrunk expected daily return)
+//! c   = 1% + 50% / √(daily volume in Divine)                 (estimated round-trip cost)
+//! net = μ × H − c                                           (expected gain over H days)
+//! score = net / (σ × √H)                                    (risk-adjusted, Sharpe-like)
 //! ```
 //!
-//! Holding Divine itself scores 0, so only a score above 0 beats it.
+//! The shrinkage is a normal–normal Bayesian posterior mean with prior μ ~ N(0, τ²): with only
+//! n ≈ 7 noisy returns, a volatile item's recent trend is mostly noise and gets pulled toward
+//! zero, while a steady item keeps more of it. Holding Divine has net = 0, so only items with
+//! net > 0 are worth swapping into; most days there may be none.
 
 use std::collections::HashMap;
 
@@ -20,9 +26,21 @@ use serde::Serialize;
 
 use crate::model::Price;
 
+/// Minimum daily traded volume (in Divine) to consider an item at all.
 const MIN_VOL: f64 = 500.0;
+/// Ignore very cheap items (hundreds of units per Divine).
 const MIN_PRICE: f64 = 0.005;
-const CAP: f64 = 15.0;
+/// Winsorise daily returns for the mean.
+const CAP: f64 = 0.15;
+/// Prior stdev of an item's true expected daily return vs Divine (1%/day).
+const TAU: f64 = 0.01;
+/// Floor for daily volatility, so near-flat series do not look riskless.
+const SIGMA_FLOOR: f64 = 0.02;
+/// Holding horizon in days (swap at logoff, swap back within a few days).
+pub const HORIZON: f64 = 3.0;
+/// Round-trip cost model: fixed spread + impact that shrinks with liquidity.
+const COST_BASE: f64 = 0.01;
+const COST_IMPACT: f64 = 0.5;
 
 /// Machine-readable flag; the UI translates it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -34,6 +52,7 @@ pub enum Flag {
     Spike,
 }
 
+/// Percentages in this struct are in % (0.8 means 0.8%).
 #[derive(Debug, Clone, Serialize)]
 pub struct Rec {
     pub id: String,
@@ -41,19 +60,32 @@ pub struct Rec {
     pub cat: String,
     pub div: f64,
     pub img: Option<String>,
+    /// Risk-adjusted score: expected net gain over the horizon ÷ horizon risk.
     pub score: f64,
+    /// Expected gain over the horizon after costs, %.
+    pub exp_net: f64,
+    /// Shrunk expected daily return, %.
+    pub mu: f64,
+    /// Daily volatility, %.
+    pub sigma: f64,
+    /// Estimated round-trip cost, %.
+    pub cost: f64,
+    /// Number of daily returns the estimate is based on.
+    pub n: u32,
     pub trend: f64,
     pub d1: f64,
     pub chg7: Option<f64>,
     pub up: u32,
-    pub days: u32,
-    pub volat: f64,
     pub vol: f64,
     pub flags: Vec<Flag>,
 }
 
 fn r2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
+}
+
+pub fn cost(vol: f64) -> f64 {
+    COST_BASE + COST_IMPACT / vol.max(1.0).sqrt()
 }
 
 pub fn score(p: &Price) -> Option<Rec> {
@@ -65,35 +97,30 @@ pub fn score(p: &Price) -> Option<Rec> {
     if lv.iter().any(|v| *v <= 0.0) {
         return None;
     }
-    let rets: Vec<f64> = lv.windows(2).map(|w| (w[1] / w[0] - 1.0) * 100.0).collect();
+    let rets: Vec<f64> = lv.windows(2).map(|w| w[1] / w[0] - 1.0).collect();
     let n = rets.len() as f64;
-    let capped: Vec<f64> = rets.iter().map(|r| r.clamp(-CAP, CAP)).collect();
-    let trend = capped[capped.len() - 3..].iter().sum::<f64>() / 3.0;
-    let mut sorted = capped.clone();
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let med = sorted[sorted.len() / 2];
+    let m = rets.iter().map(|r| r.clamp(-CAP, CAP)).sum::<f64>() / n;
     let mean = rets.iter().sum::<f64>() / n;
-    let volat = (rets.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / n).sqrt();
-    let up_days = rets.iter().filter(|r| **r > 0.0).count();
-    let up = up_days as f64 / n;
-    let liq = (vol / MIN_VOL).log10().min(2.5);
-    let chg7 = *p.spark.last()?;
-    let last = *rets.last()?;
-    let pumped = (chg7 - 100.0).max(0.0);
-    let falling = (-last - 5.0).max(0.0);
-    let s = trend * 0.8 + med * 0.4 + (up - 0.5) * 4.0 - volat * 0.3 + liq - pumped * 0.05 - falling * 0.2;
+    let sd = (rets.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    let sigma = sd.max(SIGMA_FLOOR);
+    let mu = m * TAU * TAU / (TAU * TAU + sigma * sigma / n);
+    let c = cost(vol);
+    let net = mu * HORIZON - c;
+    let s = net / (sigma * HORIZON.sqrt());
 
+    let last = *rets.last()?;
+    let chg7 = *p.spark.last()?;
     let mut flags = vec![];
-    if pumped > 0.0 {
+    if chg7 > 100.0 {
         flags.push(Flag::Pumped { chg7: chg7.round() });
     }
-    if volat > 15.0 {
+    if sd > 0.15 {
         flags.push(Flag::Volatile);
     }
-    if last < -5.0 {
+    if last < -0.05 {
         flags.push(Flag::FellYesterday);
     }
-    if rets.iter().cloned().fold(f64::MIN, f64::max) > 40.0 {
+    if rets.iter().cloned().fold(f64::MIN, f64::max) > 0.40 {
         flags.push(Flag::Spike);
     }
     Some(Rec {
@@ -103,12 +130,15 @@ pub fn score(p: &Price) -> Option<Rec> {
         div: p.div,
         img: p.img.clone(),
         score: r2(s),
-        trend: r2(rets[rets.len() - 3..].iter().sum::<f64>() / 3.0),
-        d1: r2(last),
+        exp_net: r2(net * 100.0),
+        mu: r2(mu * 100.0),
+        sigma: r2(sigma * 100.0),
+        cost: r2(c * 100.0),
+        n: rets.len() as u32,
+        trend: r2(rets[rets.len() - 3..].iter().sum::<f64>() / 3.0 * 100.0),
+        d1: r2(last * 100.0),
         chg7: p.chg7,
-        up: up_days as u32,
-        days: rets.len() as u32,
-        volat: r2(volat),
+        up: rets.iter().filter(|r| **r > 0.0).count() as u32,
         vol: (vol * 10.0).round() / 10.0,
         flags,
     })
@@ -126,40 +156,56 @@ mod tests {
     use super::*;
 
     fn price(id: &str, spark: Vec<f64>, vol: Option<f64>) -> Price {
-        Price {
-            id: id.into(),
-            name: id.into(),
-            cat: "Currency".into(),
-            div: 1.0,
-            chg7: spark.last().copied(),
-            vol,
-            img: None,
-            spark,
-        }
+        Price { id: id.into(), name: id.into(), cat: "Currency".into(), div: 1.0, chg7: spark.last().copied(), vol, img: None, spark, details: None, pair: None }
+    }
+    /// Cumulative sparkline from constant daily returns (in %).
+    fn steady(daily: f64) -> Vec<f64> {
+        (1..=7).map(|k| ((1.0 + daily / 100.0f64).powi(k) - 1.0) * 100.0).collect()
     }
 
     #[test]
-    fn steady_riser_beats_divine_and_faller_does_not() {
-        let up = score(&price("up", vec![2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0], Some(5000.0))).unwrap();
-        assert!(up.score > 0.0);
-        assert_eq!(up.up, 7);
-        assert!(up.flags.is_empty());
-        let down = score(&price("down", vec![-2.0, -4.0, -6.0, -8.0, -10.0, -12.0, -20.0], Some(5000.0))).unwrap();
-        assert!(down.score < 0.0);
-        assert!(down.flags.contains(&Flag::FellYesterday));
+    fn steady_liquid_riser_has_positive_net_after_costs() {
+        let r = score(&price("up", steady(2.0), Some(50_000.0))).unwrap();
+        assert!(r.exp_net > 0.0, "{r:?}");
+        assert!(r.score > 0.0);
+        assert_eq!(r.up, 7);
+        assert_eq!(r.n, 7);
+    }
+
+    #[test]
+    fn noisy_trend_is_shrunk_below_costs() {
+        // Same average climb but swinging ±20% a day: mostly noise, so no edge after costs.
+        let mut lv = 1.0;
+        let spark: Vec<f64> = [0.22, -0.18, 0.24, -0.16, 0.22, -0.15, 0.2]
+            .iter()
+            .map(|r| { lv *= 1.0 + r; (lv - 1.0) * 100.0 })
+            .collect();
+        let r = score(&price("noisy", spark, Some(50_000.0))).unwrap();
+        assert!(r.exp_net < 0.0, "{r:?}");
+        assert!(r.flags.contains(&Flag::Volatile));
+    }
+
+    #[test]
+    fn faller_is_negative_and_flagged() {
+        let mut s = steady(-2.0);
+        s[6] = -20.0;
+        let r = score(&price("down", s, Some(5000.0))).unwrap();
+        assert!(r.score < 0.0);
+        assert!(r.flags.contains(&Flag::FellYesterday));
     }
 
     #[test]
     fn skips_illiquid_unknown_volume_and_divine() {
-        assert!(score(&price("thin", vec![1.0; 7], Some(100.0))).is_none());
-        assert!(score(&price("novol", vec![1.0; 7], None)).is_none());
-        assert!(score(&price("divine", vec![1.0; 7], Some(1e6))).is_none());
+        assert!(score(&price("thin", steady(1.0), Some(100.0))).is_none());
+        assert!(score(&price("novol", steady(1.0), None)).is_none());
+        assert!(score(&price("divine", steady(1.0), Some(1e6))).is_none());
         assert!(score(&price("short", vec![1.0; 3], Some(1e6))).is_none());
     }
 
     #[test]
-    fn flags_pumps() {
-        let r = score(&price("pump", vec![10.0, 30.0, 60.0, 90.0, 120.0, 150.0, 160.0], Some(5000.0))).unwrap();
-        assert!(r.flags.contains(&Flag::Pumped { chg7: 160.0 }));
+    fn costs_fall_with_liquidity() {
+        assert!(cost(500.0) > cost(50_000.0));
+        assert!((cost(10_000.0) - 0.015).abs() < 1e-12);
     }
+
 }

@@ -62,6 +62,12 @@ pub struct Price {
     pub img: Option<String>,
     #[serde(default)]
     pub spark: Vec<f64>,
+    /// poe.ninja's id for the item's details page (needed for its price history).
+    #[serde(default)]
+    pub details: Option<String>,
+    /// The trading pair poe.ninja prices the item through (its most-traded currency).
+    #[serde(default)]
+    pub pair: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
