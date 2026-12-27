@@ -4,3 +4,6 @@ src-tauri/target/
 src-tauri/gen/
 # Backtest output is a dated snapshot of market data: regenerate it, don't commit it.
 research/results-*.md
+__pycache__/
+# Local collector runs (research only).
+tools/data/

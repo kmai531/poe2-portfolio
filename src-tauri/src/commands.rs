@@ -1,40 +1,39 @@
 //! Commands the frontend calls through Tauri IPC.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::history::HistStatus;
+use crate::analog::{self, Analog, LeagueInfo};
 use crate::legacy::{self, ImportReport};
 use crate::model::{Config, Price, Rates};
-use crate::advice::{self, Advice};
-use crate::recommend::Rec;
-use crate::state::{now, AppState, MANUAL_COOLDOWN};
-
-/// Catalog row: [id, name, category, price in Divine, image].
-type CatalogRow = (String, String, String, f64, Option<String>);
+use crate::state::{now, AppState, SyncStatus};
 
 #[derive(Serialize)]
 pub struct Snapshot {
     cfg: Config,
+    /// Every item that traded in the league this week, keyed by app id.
     prices: HashMap<String, Price>,
-    catalog: Vec<CatalogRow>,
-    recs: Vec<Rec>,
-    catalog_at: f64,
     rates: Rates,
-    primary: String,
+    /// Start of the newest exchange hour the prices include.
+    data_hour: Option<i64>,
     fetched_at: f64,
-    error: String,
+    sync: SyncStatus,
     history: Vec<(i64, f64)>,
     now: f64,
     lang: String,
     autostart: bool,
     data_dir: String,
-    hist: HistStatus,
-    advice: Advice,
+    /// What closing the window does: "ask", "tray" or "quit".
+    close_action: String,
+    /// This build's version, e.g. "0.3.0".
+    version: String,
+    /// Holdings check: the league day, and each held item's past-league analog (analog.rs).
+    league: LeagueInfo,
+    analog: HashMap<String, Analog>,
 }
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -44,80 +43,91 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 #[tauri::command]
 pub fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<Snapshot, String> {
     let history = state.db.lock().unwrap().history(20_000).map_err(err)?;
+    let (league, held): (String, Vec<String>) = {
+        let i = state.inner.lock().unwrap();
+        (i.cfg.league.clone(), i.cfg.holdings.iter().map(|h| h.id.clone()).collect())
+    };
+    let an = analog::analogs(&league, now() as i64);
+    let held_analog = held.iter().filter_map(|id| an.items.get(id).map(|a| (id.clone(), a.clone()))).collect();
     let i = state.inner.lock().unwrap();
-    let watched: HashSet<&str> = i
-        .cfg
-        .holdings
-        .iter()
-        .map(|h| h.id.as_str())
-        .chain(i.cfg.rules.iter().map(|r| r.id.as_str()))
-        .collect();
-    let mut catalog: Vec<CatalogRow> = i
-        .prices
-        .values()
-        .map(|p| (p.id.clone(), p.name.clone(), p.cat.clone(), p.div, p.img.clone()))
-        .collect();
-    catalog.sort_by(|a, b| a.0.cmp(&b.0));
-    // Lock order: inner, then regime.
-    let advice = advice::advise(&i.cfg, &i.prices, state.regime.lock().unwrap().as_ref(), now() as i64);
     Ok(Snapshot {
         cfg: i.cfg.clone(),
-        prices: i
-            .prices
-            .iter()
-            .filter(|(k, _)| watched.contains(k.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-        catalog,
-        recs: i.recs.clone(),
-        catalog_at: i.catalog_at,
+        prices: i.prices.clone(),
         rates: i.rates.clone(),
-        primary: i.primary.clone(),
+        data_hour: i.data_hour,
         fetched_at: i.fetched_at,
-        error: i.error.clone(),
+        sync: i.sync.clone(),
         history,
         now: now(),
         lang: i.lang.clone(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         data_dir: state.data_dir.display().to_string(),
-        hist: i.hist.clone(),
-        advice,
+        close_action: close_action(&state),
+        version: app.package_info().version.to_string(),
+        league: an.info,
+        analog: held_analog,
     })
+}
+
+/// The saved choice for closing the window; "ask" when none was saved.
+pub fn close_action(state: &AppState) -> String {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .meta("close_action")
+        .ok()
+        .flatten()
+        .filter(|a| a == "tray" || a == "quit")
+        .unwrap_or_else(|| "ask".into())
+}
+
+#[tauri::command]
+pub fn set_close_action(app: AppHandle, state: State<'_, AppState>, action: String) -> Result<(), String> {
+    let action = match action.as_str() {
+        "tray" | "quit" => action,
+        _ => "ask".into(),
+    };
+    state.db.lock().unwrap().set_meta("close_action", &action).map_err(err)?;
+    let _ = app.emit("state-changed", ());
+    Ok(())
+}
+
+/// The answer to the close prompt: "quit" or "tray", optionally remembered for next time.
+#[tauri::command]
+pub fn close_window(app: AppHandle, state: State<'_, AppState>, action: String, remember: bool) -> Result<(), String> {
+    if remember {
+        set_close_action(app.clone(), state, action.clone())?;
+    }
+    if action == "quit" {
+        app.exit(0);
+    } else {
+        crate::hide_to_tray(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn save_config(app: AppHandle, state: State<'_, AppState>, cfg: Config) -> Result<(), String> {
     let cfg = cfg.sanitized()?;
-    let need_fetch = {
+    let league_changed = {
         let i = state.inner.lock().unwrap();
         state.db.lock().unwrap().save_config(&cfg, &i.prices, now() as i64).map_err(err)?;
-        cfg.league != i.cfg.league || cfg.holdings.iter().any(|h| !i.prices.contains_key(&h.id))
+        cfg.league != i.cfg.league
     };
-    state.inner.lock().unwrap().cfg = cfg;
-    if need_fetch {
+    {
+        let mut i = state.inner.lock().unwrap();
+        if league_changed {
+            i.prices.clear();
+            i.data_hour = None;
+        }
+        i.cfg = cfg;
+    }
+    if league_changed {
         state.wake.notify_one();
     }
     let _ = app.emit("state-changed", ());
     Ok(())
-}
-
-#[derive(Serialize)]
-pub struct RefreshResult {
-    ok: bool,
-    /// "cooldown" when asked again within 30 s.
-    reason: Option<String>,
-}
-
-#[tauri::command]
-pub fn refresh_now(state: State<'_, AppState>) -> RefreshResult {
-    let mut i = state.inner.lock().unwrap();
-    let t = now();
-    if t - i.last_manual < MANUAL_COOLDOWN {
-        return RefreshResult { ok: false, reason: Some("cooldown".into()) };
-    }
-    i.last_manual = t;
-    state.wake.notify_one();
-    RefreshResult { ok: true, reason: None }
 }
 
 #[tauri::command]
@@ -140,12 +150,7 @@ pub fn item_history(state: State<'_, AppState>, id: String, since: i64) -> Resul
     state.db.lock().unwrap().item_history(&id, since).map_err(err)
 }
 
-#[tauri::command]
-pub fn import_legacy(app: AppHandle, state: State<'_, AppState>, dir: String) -> Result<ImportReport, String> {
-    import_dir(&app, &state, &dir)
-}
-
-/// Import the old tracker's data folder into the database (used by the command and by `--import`).
+/// Import the old tracker's data folder into the database (`--import <folder>`).
 pub fn import_dir(app: &AppHandle, state: &AppState, dir: &str) -> Result<ImportReport, String> {
     let parsed = legacy::read(&PathBuf::from(dir.trim().trim_matches('"')))?;
     let mut report = ImportReport::default();

@@ -1,11 +1,11 @@
 // App state on the frontend: the latest snapshot from Rust plus the editable config.
-import { api, type CatalogRow, type Config, type Holding, type Price, type Rule, type Snapshot } from './api';
+import { api, type Config, type Holding, type Price, type Rule, type Snapshot } from './api';
 import { catName, ui, ZH, type Lang } from './i18n.svelte';
 import { liq, type Liq } from './fmt';
 
 export const CHAOS_PER_DIV = '@chaos_per_div';
-export type Tab = 'home' | 'hold' | 'rec' | 'set';
-const TABS: Tab[] = ['home', 'hold', 'rec', 'set'];
+export type Tab = 'home' | 'hold' | 'market' | 'set';
+const TABS: Tab[] = ['home', 'hold', 'market', 'set'];
 export interface Row { h: Holding; p: Price | null; v: number | null; l: Liq }
 export type SaveState = { kind: '' | 'dirty' | 'saving' | 'ok' | 'bad'; at?: Date };
 
@@ -24,14 +24,11 @@ class Store {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #pending = false;
 
-  catMap = $derived(new Map<string, CatalogRow>((this.st?.catalog ?? []).map((c) => [c[0], c])));
+  /** Every item that traded in the league this week. */
+  all = $derived(Object.values(this.st?.prices ?? {}));
 
-  /** Price of an item: the tracked price, or the catalog price for something just added. */
   price(id: string): Price | null {
-    const p = this.st?.prices[id];
-    if (p) return p;
-    const c = this.catMap.get(id);
-    return c ? { id, name: c[1], cat: c[2], div: c[3], img: c[4], chg7: null, vol: null, spark: [] } : null;
+    return this.st?.prices[id] ?? null;
   }
   img(id: string) { return this.price(id)?.img ?? null; }
   name(id: string) {
@@ -43,7 +40,7 @@ class Store {
     return ZH[id] && ui.lang !== 'en' ? this.price(id)?.name ?? '' : catName(cat);
   }
   rulePrice(r: Rule) {
-    return r.id === CHAOS_PER_DIV ? this.st?.rates.chaos ?? null : this.st?.prices[r.id]?.div ?? null;
+    return r.id === CHAOS_PER_DIV ? this.st?.rates.chaos ?? null : this.price(r.id)?.div ?? null;
   }
 
   rows = $derived.by((): Row[] => {

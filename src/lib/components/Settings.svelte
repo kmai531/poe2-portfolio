@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { api } from '../api';
-  import { CHA, DIV, EXA, L, SEP, act } from '../i18n.svelte';
+  import { api, WINDOW_HOURS, type CloseAction } from '../api';
+  import { CHA, DIV, EXA, L, act } from '../i18n.svelte';
   import { f, fp } from '../fmt';
   import { CHAOS_PER_DIV, store } from '../store.svelte';
   import Icon from './Icon.svelte';
+  import { updates } from '../update.svelte';
 
   const st = $derived(store.st!);
   const cfg = $derived(store.cfg!);
@@ -33,27 +34,15 @@
     store.edited();
   }
 
+  async function setClose(a: CloseAction) {
+    try { await api.setCloseAction(a); } catch (e) { console.error(e); }
+    await store.load();
+  }
   async function setAuto(on: boolean) {
     try { await api.setAutostart(on); } catch (e) { console.error(e); }
     await store.load();
   }
 
-  let dir = $state('');
-  let importMsg = $state('');
-  let importErr = $state(false);
-  async function doImport() {
-    importMsg = L('正在导入…', 'Importing…'); importErr = false;
-    try {
-      const r = await api.importLegacy(dir);
-      importMsg = L(
-        `导入完成：${r.holdings} 样持仓、${r.rules} 条提醒、${r.snapshots} 条总值记录、${r.item_prices} 条物品价格记录。`,
-        `Imported ${r.holdings} holdings, ${r.rules} alerts, ${r.snapshots} value records and ${r.item_prices} item price records.`);
-      await store.load();
-    } catch (e) {
-      importErr = true;
-      importMsg = L('导入失败：', 'Import failed: ') + String(e);
-    }
-  }
 </script>
 
 <div class="cols">
@@ -100,8 +89,8 @@
         </div>
       </form>
       <p class="sub" style="margin:12px 0 0">{L(
-        '按现在的价格判断，改完自动保存。触发时页面顶部变红，并弹出系统通知（窗口关掉、在托盘里运行时也会弹）。',
-        'Checked against current prices; changes save automatically. When one triggers, the top of the page turns red and you get a system notification, even while the app runs in the tray.')}</p>
+        '按现在的价格判断，改完自动保存。触发时 app 顶部会出现红色提示，"提醒和设置"标签上显示数量；app 在托盘里时，鼠标放到托盘图标上能看到有几个提醒触发。不会弹 Windows 系统通知。',
+        'Checked against current prices; changes save automatically. When one triggers, a red notice appears at the top of the app and the Alerts & settings tab shows a count; while the app is in the tray, hover its tray icon to see how many fired. No Windows notifications.')}</p>
     </div>
   </div>
   <div class="stack-col">
@@ -114,45 +103,46 @@
         <div class="rate"><Icon src={store.img('exalted')} /><b class="num">{f(st.rates.exalted, 1)}</b><span>{EXA()} = 1 {DIV()}</span></div>
       {/if}
       <div class="set">
-        <label for="mins">{L('价格刷新间隔（分钟）', 'Price refresh interval (minutes)')}</label>
-        <input id="mins" type="number" min="1" max="120" step="1" value={cfg.refresh_minutes}
-          onchange={(e) => { cfg.refresh_minutes = Math.min(120, Math.max(1, parseFloat(e.currentTarget.value) || 5)); store.edited(); }} />
         <label for="league">{L('赛季', 'League')}</label>
         <input id="league" type="text" value={cfg.league}
           onchange={(e) => { cfg.league = e.currentTarget.value.trim(); store.edited(); }} />
         <label class="check"><input type="checkbox" checked={st.autostart} onchange={(e) => setAuto(e.currentTarget.checked)} />{L('开机自动启动（在托盘里运行）', 'Start with Windows (runs in the tray)')}</label>
+        <label for="closeact">{L('关闭窗口时', 'When I close the window')}</label>
+        <select id="closeact" value={st.close_action} onchange={(e) => setClose(e.currentTarget.value as CloseAction)}>
+          <option value="ask">{L('每次都问', 'Ask every time')}</option>
+          <option value="tray">{L('最小化到托盘', 'Minimize to tray')}</option>
+          <option value="quit">{L('完全退出', 'Quit')}</option>
+        </select>
       </div>
-      {#if st.error}<p class="err">{L('部分数据没取到（会沿用上次的价格）：', 'Some data failed to load (using the last prices): ')}{st.error}</p>{/if}
-      {#if st.primary && st.primary !== 'divine'}<p class="err">{L(`注意：poe.ninja 主计价货币变成了 ${st.primary}，单价不再是神圣石。`, `Note: poe.ninja's base currency is now ${st.primary}, so prices are no longer in Divine.`)}</p>{/if}
     </div>
     <div class="panel">
       <h2>{L('数据', 'Data')}</h2>
       <p class="sub" style="margin:0 0 6px">{L('所有数据只存在这台电脑上：', 'Everything is stored only on this PC:')}</p>
       <div class="path">{st.data_dir}</div>
       <div class="set">
-        <span class="lbl">{L('历史价格（用于研究和回测）', 'Price history (for research and backtests)')}</span>
-        {#if st.hist.running && st.hist.total}
-          <p class="sub" style="margin:0">{L(`正在下载 ${st.hist.league}：${st.hist.done} / ${st.hist.total} 个物品`, `Downloading ${st.hist.league}: ${st.hist.done} / ${st.hist.total} items`)}</p>
-          <progress max={st.hist.total} value={st.hist.done}></progress>
-        {:else if st.hist.running}
-          <p class="sub" style="margin:0">{L('正在检查缺哪些天的数据…', 'Checking which days are missing…')}</p>
+        <span class="lbl">{L('交易所数据', 'Exchange data')}</span>
+        <p class="sub" style="margin:0">{L(`最近一周已有 ${st.sync.stored} / ${WINDOW_HOURS} 小时`, `${st.sync.stored} of ${WINDOW_HOURS} hours of the last week stored`)}</p>
+        {#if st.sync.running && st.sync.total > 1}
+          <p class="sub" style="margin:0">{L(`正在补 ${st.sync.done} / ${st.sync.total} 小时`, `Catching up ${st.sync.done} / ${st.sync.total} hours`)}</p>
+          <progress max={st.sync.total} value={st.sync.done}></progress>
         {/if}
-        {#each st.hist.stored as [lg, n] (lg)}
-          <p class="sub" style="margin:0">{lg}{SEP()}{L(`${n} 个物品有每日历史`, `${n} items with daily history`)}</p>
-        {:else}
-          {#if !st.hist.running}<p class="sub" style="margin:0">{L('启动后会在后台自动下载。', 'Downloads automatically in the background after start.')}</p>{/if}
-        {/each}
-        {#if st.hist.error}<p class="err" style="margin:0">{st.hist.error}</p>{/if}
-        <p class="sub" style="margin:0">{L('从 poe.ninja 慢速下载（每 1.2 秒一次请求），每次打开 app 都会补上缺的天数，不用一直开着。', 'Downloaded slowly from poe.ninja (one request every 1.2 s). Missing days are filled in whenever the app is open, so it does not need to run all the time.')}</p>
+        {#if st.sync.error}<p class="err" style="margin:0">{L('上次没取到（会自动重试）：', 'Last attempt failed (retrying automatically): ')}{st.sync.error}</p>{/if}
+        <p class="sub" style="margin:0">{L(
+          '每小时从 GGG 官方的通货交易所记录（web.poecdn.com）取一份，压缩后约 200 KB。app 关着的时候不会取；再打开时自动补上缺的小时，最多补一周（第一次约 3 分钟）。',
+          "One digest per hour from GGG's official exchange history (web.poecdn.com), about 200 KB compressed. Nothing is fetched while the app is closed; missing hours are filled in when you open it again, up to a week back (about 3 minutes the first time).")}</p>
       </div>
       <div class="set">
-        <label for="legacy">{L('从旧版（tracker.py）导入：data 文件夹路径', 'Import from the old tracker.py: path to its data folder')}</label>
-        <div class="row">
-          <input id="legacy" bind:value={dir} placeholder="…\asset_tracker\data" />
-          <button onclick={doImport} disabled={!dir.trim()}>{L('导入', 'Import')}</button>
+        <span class="lbl">{L('版本', 'Version')}</span>
+        <div class="row" style="align-items:center;flex-wrap:wrap">
+          <span>{st.version}</span>
+          <button onclick={() => updates.check(true)} disabled={updates.checking || updates.installing}>{updates.checking ? L('正在检查…', 'Checking…') : L('检查更新', 'Check for updates')}</button>
+          {#if updates.info}<button class="pri" onclick={() => updates.install()} disabled={updates.installing}>{L(`更新到 ${updates.info.version}`, `Update to ${updates.info.version}`)}</button>{/if}
         </div>
-        {#if importMsg}<p class={importErr ? 'err' : 'sub'} style="margin:4px 0 0">{importMsg}</p>{/if}
-        <p class="sub" style="margin:4px 0 0">{L('导入会用旧版的持仓和提醒替换现在的，并把旧的走势记录合并进来。', 'Importing replaces the current holdings and alerts with the old ones and merges in the old value history.')}</p>
+        {#if updates.result === 'none'}<p class="sub" style="margin:0">{L('已经是最新版本。', 'You have the newest version.')}</p>
+        {:else if updates.result}<p class="err" style="margin:0">{L('检查失败：', 'Check failed: ')}{updates.result}</p>{/if}
+        <p class="sub" style="margin:0">{L(
+          'app 打开时会自动检查一次，之后每 12 小时一次。有新版本时顶部会提示，点"更新并重启"才会下载安装（约 3 MB），持仓和记录都会保留。',
+          'The app checks when it opens and every 12 hours. A newer version shows a notice at the top; it downloads and installs (about 3 MB) only when you click Update and restart. Holdings and history are kept.')}</p>
       </div>
     </div>
   </div>

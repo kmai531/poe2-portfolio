@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CatalogRow } from '../api';
+  import type { Price } from '../api';
   import { L, ZH, catName, ui } from '../i18n.svelte';
   import { f, fp, tm } from '../fmt';
   import { store } from '../store.svelte';
@@ -41,28 +41,29 @@
   // Search to add
   let q = $state('');
   let qty = $state<number | null>(null);
-  let picked = $state<CatalogRow | null>(null);
+  let picked = $state<Price | null>(null);
   let open = $state(false);
   let sel = $state(0);
   let msg = $state('');
   let qtyEl: HTMLInputElement;
   const norm = (s: string) => String(s || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
-  function search(text: string): CatalogRow[] {
+  function search(text: string): Price[] {
     const n = norm(text);
-    if (!n || !store.st) return [];
+    if (!n) return [];
     const words = n.split(' ');
-    const out: [number, CatalogRow][] = [];
-    for (const c of store.st.catalog) {
-      const hay = norm(`${c[1]} ${c[0]} ${ZH[c[0]] || ''}`);
+    const out: [number, Price][] = [];
+    for (const c of store.all) {
+      const hay = norm(`${c.name} ${c.id} ${ZH[c.id] || ''}`);
       if (!words.every((w) => hay.includes(w))) continue;
-      const name = norm(c[1]);
-      const rank = name.startsWith(n) || (ZH[c[0]] || '').startsWith(n) ? 0 : (' ' + name).includes(' ' + words[0]) ? 1 : 2;
+      const name = norm(c.name);
+      const rank = name.startsWith(n) || (ZH[c.id] || '').startsWith(n) ? 0 : (' ' + name).includes(' ' + words[0]) ? 1 : 2;
       out.push([rank, c]);
     }
-    return out.sort((a, b) => a[0] - b[0] || (b[1][3] || 0) - (a[1][3] || 0)).slice(0, 30).map((x) => x[1]);
+    // Then by how much trades, so the item people mean comes first.
+    return out.sort((a, b) => a[0] - b[0] || (b[1].vol ?? 0) - (a[1].vol ?? 0)).slice(0, 30).map((x) => x[1]);
   }
   const matches = $derived(open ? search(q) : []);
-  function choose(c: CatalogRow) { picked = c; q = c[1]; open = false; qtyEl?.focus(); }
+  function choose(c: Price) { picked = c; q = c.name; open = false; qtyEl?.focus(); }
   function onKey(e: KeyboardEvent) {
     if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) open = true; else if (matches.length) sel = (sel + 1) % matches.length; }
     else if (e.key === 'ArrowUp') { e.preventDefault(); if (matches.length) sel = (sel - 1 + matches.length) % matches.length; }
@@ -74,10 +75,10 @@
     if (!store.cfg) return;
     const n = Math.max(0, Number(qty) || 0);
     const found = search(q);
-    const c = picked || found.find((c) => norm(c[1]) === norm(q)) || (found.length === 1 ? found[0] : null);
+    const c = picked || found.find((c) => norm(c.name) === norm(q)) || (found.length === 1 ? found[0] : null);
     if (!c) { msg = L('请先从下拉列表里选一个物品', 'Pick an item from the list first'); open = true; return; }
-    const ex = store.cfg.holdings.find((h) => h.id === c[0]);
-    if (ex) ex.qty += n; else store.cfg.holdings.push({ id: c[0], cat: c[2], qty: n });
+    const ex = store.cfg.holdings.find((h) => h.id === c.id);
+    if (ex) ex.qty += n; else store.cfg.holdings.push({ id: c.id, cat: c.cat, qty: n });
     picked = null; q = ''; qty = null; msg = '';
     store.edited();
   }
@@ -123,14 +124,14 @@
     />
     {#if open && q.trim()}
       <ul class="sugg" id="sugg" role="listbox">
-        {#each matches as c, i (c[0])}
+        {#each matches as c, i (c.id)}
           <li class="opt" role="option" aria-selected={i === sel} onmousedown={(e) => { e.preventDefault(); choose(c); }}>
-            <Icon src={c[4]} />
-            <span class="nm">{ZH[c[0]] && ui.lang !== 'en' ? ZH[c[0]] + ' · ' : ''}{c[1]}<small>{catName(c[2])}</small></span>
-            <span class="pr">{fp(c[3])}</span>
+            <Icon src={c.img} />
+            <span class="nm">{ZH[c.id] && ui.lang !== 'en' ? ZH[c.id] + ' · ' : ''}{c.name}<small>{catName(c.cat)}</small></span>
+            <span class="pr">{fp(c.div)}</span>
           </li>
         {:else}
-          <li class="sub">{L('没有匹配的物品', 'No matching items')}{store.st?.catalog.length ? '' : L('（价格目录还没加载好，稍等再试）', ' (the price list is still loading, try again shortly)')}</li>
+          <li class="sub">{L('没有匹配的物品', 'No matching items')}{store.all.length ? '' : L('（市场数据还没下载好，稍等再试）', ' (market data is still downloading, try again shortly)')}</li>
         {/each}
       </ul>
     {/if}
@@ -140,5 +141,5 @@
 </form>
 <div class="saved">{msg}</div>
 <p class="sub note">{L(
-  '"好不好卖"看的是这样东西你手里的总值，占它在交易所每天成交量的多少：不到 1% 算好卖，1%–10% 要分几次卖，超过 10% 一下子很难出完。',
-  'Liquidity compares what you hold of an item with how much of it trades per day: under 1% is easy to sell, 1%–10% means selling in a few batches, over 10% is hard to sell all at once.')}</p>
+  '"好不好卖"看的是这样东西你手里的总值，占它在交易所最近 24 小时成交额的多少：不到 1% 算好卖，1%–10% 要分几次卖，超过 10% 一下子很难出完。',
+  'Liquidity compares what you hold of an item with how much of it traded on the exchange in the last 24 hours: under 1% is easy to sell, 1%–10% means selling in a few batches, over 10% is hard to sell all at once.')}</p>

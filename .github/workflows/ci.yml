@@ -20,6 +20,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      - name: Collector tests
+        run: python -m unittest discover -s tools
       - run: npm ci
       - run: npm run check
       - run: npm run build

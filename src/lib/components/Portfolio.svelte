@@ -4,6 +4,7 @@
   import { store } from '../store.svelte';
   import Icon from './Icon.svelte';
   import ValueChart from './ValueChart.svelte';
+  import Checkup from './Checkup.svelte';
 
   const st = $derived(store.st!);
   const tot = $derived(store.total);
@@ -33,7 +34,8 @@
   const pts = $derived(range ? all.filter((p) => p[0] >= st.now - range) : all);
   const first = $derived(pts[0]?.[1] ?? 0);
   const rch = $derived(pts.length >= 2 ? pts[pts.length - 1][1] - first : null);
-  const gap = $derived(Math.max(1800, (store.cfg?.refresh_minutes ?? 5) * 180));
+  // Values are recorded once per exchange hour; break the line over longer gaps (app closed).
+  const gap = 3 * 3600;
   let hover = $state<{ t: number; v: number } | null>(null);
 
   // Allocation
@@ -46,7 +48,6 @@
   const top3 = $derived(priced.slice(0, 3));
   const easy = $derived(priced.filter((x) => x.l.k === 'good').reduce((s, x) => s + (x.v ?? 0), 0));
   const hard = $derived(priced.filter((x) => x.l.k === 'bad'));
-  const adv = $derived(st.advice);
   const missing = $derived(store.rows.length - priced.length);
   const pctOf = (v: number | null) => (v != null && tot ? (v / tot) * 100 : null);
 </script>
@@ -77,7 +78,7 @@
   {#if pts.length < 2}
     <div class="empty-chart">
       {all.length < 2
-        ? L(`记满两次以后显示（每 ${store.cfg?.refresh_minutes} 分钟记一次）`, `Shows up after two records (one every ${store.cfg?.refresh_minutes} min)`)
+        ? L('记满两次以后显示（市场数据每小时更新，每次记一笔）', 'Shows up after two records (one per hourly market update)')
         : L('这段时间记录太少，换个范围看看', 'Too few records in this range, try another one')}
     </div>
   {/if}
@@ -132,6 +133,8 @@
   </table>
 </div>
 
+<Checkup />
+
 <h2 class="sec">{L('资产配置', 'Allocation')}</h2>
 <div class="mix">
   {#each priced.filter((x) => (x.v ?? 0) > 0) as x (x.h.id)}
@@ -178,17 +181,6 @@
         <b class={easy / tot >= 0.6 ? 'good' : 'mid'}>{f((easy / tot) * 100, 0)}%</b>
         <p>{hard.length ? L('难卖：', 'Hard to sell: ') + hard.map((x) => store.name(x.h.id)).join(SEP()) : L('没有特别难卖的东西', 'Nothing hard to sell')}</p>
       </div>
-      {#if adv.league_day != null}
-        <div class="panel card">
-          <small>{L(`今晚的建议 · 赛季第 ${adv.league_day} 天`, `Tonight · league day ${adv.league_day}`)}</small>
-          <b class={adv.action.k === 'sell' ? 'mid' : 'good'}>{
-            adv.action.k === 'sell' ? L(`换回约 ${f(adv.action.amount, 0)} 神圣石`, `Convert ~${f(adv.action.amount, 0)} Div back`)
-            : adv.action.k === 'buy' ? L(`换入约 ${f(adv.action.amount, 0)} 神圣石的物品`, `Swap ~${f(adv.action.amount, 0)} Div into items`)
-            : L('不用操作', 'No action')}</b>
-          <p>{L(`目标：物品占 ${f(adv.target * 100, 0)}%`, `Target: ${f(adv.target * 100, 0)}% in items`)}{adv.current != null ? L(`，现在 ${f(adv.current * 100, 0)}%`, `, now ${f(adv.current * 100, 0)}%`) : ''}</p>
-          <button onclick={() => store.show('rec')}>{L('看详情', 'See details')}</button>
-        </div>
-      {/if}
     </div>
   {/if}
 </div>

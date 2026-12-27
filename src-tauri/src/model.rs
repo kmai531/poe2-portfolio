@@ -50,27 +50,38 @@ impl Default for Config {
     }
 }
 
-/// One priced item from poe.ninja. `div` is the price in Divine Orbs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One priced item, from GGG's exchange history (see exchange.rs). `div` is the price in
+/// Divine Orbs; changes are in percent; anything not measured is `None`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Price {
     pub id: String,
     pub name: String,
     pub cat: String,
     pub div: f64,
-    pub chg7: Option<f64>,
+    /// Last 24 h vs the 24 h before, and vs the same 24 h a week earlier.
+    pub ch24: Option<f64>,
+    pub ch7: Option<f64>,
+    /// Divine value traded in the last 24 h, across all of the item's pairs.
     pub vol: Option<f64>,
+    /// That volume against the 24 h before, in percent.
+    pub vol_ch: Option<f64>,
+    /// Hours with trades in the last 24 h, and the newest such hour (start, unix seconds).
+    pub hours: u32,
+    pub last_trade: i64,
+    /// Order book, each a 24 h mean, and its change against the 24 h before (percent):
+    /// units of the item listed for sale, and Divine value listed to buy it.
+    pub supply: Option<f64>,
+    pub supply_ch: Option<f64>,
+    pub demand: Option<f64>,
+    pub demand_ch: Option<f64>,
+    pub range: Option<f64>,
     pub img: Option<String>,
-    #[serde(default)]
-    pub spark: Vec<f64>,
-    /// poe.ninja's id for the item's details page (needed for its price history).
-    #[serde(default)]
-    pub details: Option<String>,
-    /// The trading pair poe.ninja prices the item through (its most-traded currency).
-    #[serde(default)]
-    pub pair: Option<String>,
+    /// Daily price for the last 7 days, oldest first.
+    pub spark: Vec<Option<f64>>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Chaos and Exalted per Divine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Rates {
     pub chaos: Option<f64>,
     pub exalted: Option<f64>,

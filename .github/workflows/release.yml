@@ -1,6 +1,11 @@
-# Push a tag like v0.2.0 to build the Windows installer and publish it as a GitHub release.
-# The asset is always named PoE2-Portfolio-setup.exe so the README's
+# Push a tag like v0.3.0 to build the Windows installer and publish it as a GitHub release.
+# The installer is always named PoE2-Portfolio-setup.exe so the README's
 # releases/latest/download link keeps working.
+#
+# Updates: the build is signed with the TAURI_SIGNING_PRIVATE_KEY repository secret (the contents
+# of the private key made by `npx tauri signer generate`; its public key is in tauri.conf.json),
+# and latest.json is uploaded next to the installer. Installed apps read
+# releases/latest/download/latest.json to find a newer version.
 name: Release
 
 on:
@@ -24,7 +29,11 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      - run: npm run app:build
+      - name: Build and sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: npm run app:build
       - name: Publish release
         shell: pwsh
         env:
@@ -32,11 +41,14 @@ jobs:
         run: |
           $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Copy-Item $exe.FullName PoE2-Portfolio-setup.exe
-          gh release view $env:GITHUB_REF_NAME *> $null
+          $tag = $env:GITHUB_REF_NAME
+          ./tools/latest-json.ps1 -Version $tag.TrimStart('v') -Signature "$($exe.FullName).sig" `
+            -Url "https://github.com/${{ github.repository }}/releases/download/$tag/PoE2-Portfolio-setup.exe" -Out latest.json
+          gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:GITHUB_REF_NAME PoE2-Portfolio-setup.exe --clobber
+            gh release upload $tag PoE2-Portfolio-setup.exe latest.json --clobber
           } else {
-            gh release create $env:GITHUB_REF_NAME PoE2-Portfolio-setup.exe `
-              --title "PoE2 Portfolio $env:GITHUB_REF_NAME" `
-              --notes "Download **PoE2-Portfolio-setup.exe** below and run it."
+            gh release create $tag PoE2-Portfolio-setup.exe latest.json `
+              --title "PoE2 Portfolio $tag" `
+              --notes "Download **PoE2-Portfolio-setup.exe** below and run it. Installed versions from 0.3.0 on update themselves."
           }

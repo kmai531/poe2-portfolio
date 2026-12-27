@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PoE2 Portfolio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "app.poe2portfolio.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -28,13 +28,27 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZCM0I2REY1QTY4NDRENjEKUldSaFRZU205VzA3YTV2b0NIYWE0cTZRUmx0WVdxWmpBV1pPTkZBdHkrYnl0MCs3SURoaFEzamUK",
+      "endpoints": [
+        "https://github.com/kmai531/poe2-portfolio/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
